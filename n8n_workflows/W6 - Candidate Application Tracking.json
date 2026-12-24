@@ -1,0 +1,126 @@
+{
+  "name": "W6 - Candidate Application Tracking",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "get-my-applications",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "https://cv-one-sigma-13.vercel.app"
+        }
+      },
+      "id": "d2b254ee-de7f-4fac-9a86-5202ebc35940",
+      "name": "Webhook - Get My Applications",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -384,
+        0
+      ],
+      "webhookId": "get-my-applications-w6"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    m.\"application_id\",\n    m.\"Họ và tên ứng viên\",\n    m.\"Email ứng viên\",\n    m.\"Vị trí ứng tuyển\",\n    m.\"Mã tin tuyển dụng\",\n    m.\"Tên vị trí tuyển dụng\",\n    m.\"Điểm phù hợp\",\n    m.\"Đề xuất đánh giá\",\n    m.\"Kỹ năng bắt buộc phù hợp\",\n    m.\"Kỹ năng bắt buộc còn thiếu\",\n    m.\"Kỹ năng ưu tiên phù hợp\",\n    m.\"Kỹ năng ưu tiên còn thiếu\",\n    m.\"Kinh nghiệm liên quan\",\n    m.\"Lý do đánh giá\",\n    m.\"Phương pháp đánh giá\",\n    m.\"Thời gian đánh giá\",\n    m.\"Quyết định của HR\",\n    m.\"Ngày phỏng vấn\",\n    m.\"Giờ phỏng vấn\",\n    CASE\n        WHEN LOWER(TRIM(COALESCE(m.\"Quyết định của HR\", ''))) = 'reject'\n            THEN 'Rejected'\n        WHEN LOWER(TRIM(COALESCE(m.\"Quyết định của HR\", ''))) = 'approve'\n             AND TRIM(COALESCE(m.\"Ngày phỏng vấn\", '')) <> ''\n            THEN 'Interview Scheduled'\n        WHEN LOWER(TRIM(COALESCE(m.\"Quyết định của HR\", ''))) = 'approve'\n            THEN 'Approved'\n        ELSE 'Under Review'\n    END AS application_status\nFROM public.\"CV_Match_Results\" m\nWHERE LOWER(TRIM(COALESCE(m.\"Email ứng viên\", ''))) =\n      LOWER(TRIM(COALESCE($1::text, '')))\nORDER BY m.\"Thời gian đánh giá\" DESC;",
+        "options": {
+          "queryReplacement": "={{ [$json.body.email || ''] }}"
+        }
+      },
+      "id": "440d3765-3dba-463a-b062-25ee4e574498",
+      "name": "Get Applications",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -128,
+        0
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "vq82LFvu2ueeqRZD",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const webhookData = $('Webhook - Get My Applications').first().json;\nconst email = String(webhookData.body?.email || '').trim().toLowerCase();\n\nif (!email || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {\n  return [{ json: {\n    success: false,\n    total: 0,\n    applications: [],\n    message: 'Email không hợp lệ.'\n  }}];\n}\n\nconst rows = $input.all().map(item => item.json);\n\nconst applications = rows\n  .filter(row => row && row['Email ứng viên'])\n  .filter(row => String(row['Email ứng viên']).trim().toLowerCase() === email)\n  .map(row => {\n    const decision = String(row['Quyết định của HR'] || '').trim();\n    const interviewDate = String(row['Ngày phỏng vấn'] || '').trim();\n    const interviewTime = String(row['Giờ phỏng vấn'] || '').trim();\n    const evaluatedAt = row['Thời gian đánh giá'] || null;\n    const score = row['Điểm phù hợp'] ?? null;\n\n    let status = 'Under Review';\n    if (decision.toLowerCase() === 'reject') {\n      status = 'Rejected';\n    } else if (decision.toLowerCase() === 'approve' && interviewDate) {\n      status = 'Interview Scheduled';\n    } else if (decision.toLowerCase() === 'approve') {\n      status = 'Approved';\n    }\n\n    const timeline = [\n      {\n        key: 'submitted',\n        title: 'CV Submitted',\n        description: 'Your application has been recorded.',\n        completed: true,\n        date: null\n      },\n      {\n        key: 'screening',\n        title: 'AI Screening',\n        description: evaluatedAt\n          ? 'Your CV has been evaluated by the AI system.'\n          : 'Waiting for AI evaluation.',\n        completed: !!evaluatedAt,\n        date: evaluatedAt\n      },\n      {\n        key: 'hr_review',\n        title: 'HR Review',\n        description: decision\n          ? `HR decision: ${decision}`\n          : 'Your application is waiting for HR review.',\n        completed: !!decision,\n        date: null\n      },\n      {\n        key: 'interview',\n        title: 'Interview',\n        description: interviewDate\n          ? `Scheduled: ${interviewDate} ${interviewTime}`.trim()\n          : 'No interview schedule yet.',\n        completed: !!interviewDate,\n        date: interviewDate || null\n      },\n      {\n        key: 'final_result',\n        title: 'HR Decision',\n        description: decision === 'Reject'\n          ? 'HR rejected this application.'\n          : decision === 'Approve'\n            ? 'HR approved this application.'\n            : 'Waiting for the HR decision.',\n        completed: decision.toLowerCase() === 'reject' || decision.toLowerCase() === 'approve',\n        date: null\n      }\n    ];\n\n    return {\n      application_id: row.application_id || null,\n      candidate_name: row['Họ và tên ứng viên'] || '',\n      email: String(row['Email ứng viên']).trim().toLowerCase(),\n      job_id: row['Mã tin tuyển dụng'] || '',\n      job_title: row['Tên vị trí tuyển dụng'] || row['Vị trí ứng tuyển'] || 'Unknown position',\n      match_score: score,\n      recommendation: row['Đề xuất đánh giá'] || '',\n      required_skills_matched: row['Kỹ năng bắt buộc phù hợp'] || '',\n      required_skills_missing: row['Kỹ năng bắt buộc còn thiếu'] || '',\n      preferred_skills_matched: row['Kỹ năng ưu tiên phù hợp'] || '',\n      preferred_skills_missing: row['Kỹ năng ưu tiên còn thiếu'] || '',\n      relevant_experience: row['Kinh nghiệm liên quan'] || '',\n      evaluation_reason: row['Lý do đánh giá'] || '',\n      evaluation_method: row['Phương pháp đánh giá'] || '',\n      evaluated_at: evaluatedAt,\n      submitted_at: null,\n      status,\n      interview_date: interviewDate,\n      interview_time: interviewTime,\n      timeline\n    };\n  });\n\nreturn [{\n  json: {\n    success: true,\n    total: applications.length,\n    applications,\n    message: applications.length > 0\n      ? 'Lấy lịch sử ứng tuyển thành công.'\n      : 'Không tìm thấy hồ sơ matching cho email này.'\n  }\n}];"
+      },
+      "id": "772575e4-c99f-4e07-8194-3f7c07879db5",
+      "name": "Build Application Timeline",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        144,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "2c8c6864-d588-4320-82bd-7b885167be2d",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        400,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Get My Applications": {
+      "main": [
+        [
+          {
+            "node": "Get Applications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Applications": {
+      "main": [
+        [
+          {
+            "node": "Build Application Timeline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Application Timeline": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "0e7022fb-4dd6-4848-b51e-7f9a740465ec",
+  "meta": {
+    "instanceId": "eee14b112b30926b290dc9ff284daa75e23e4dde372b00cba20e2a5c88fd4e8f"
+  },
+  "nodeGroups": [],
+  "id": "oBBOKaPIWgIFrSLy",
+  "tags": []
+}

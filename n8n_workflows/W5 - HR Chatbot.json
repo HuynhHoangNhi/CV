@@ -1,0 +1,176 @@
+{
+  "name": "W5 - HR Chatbot",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hr-chat",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "https://cv-one-sigma-13.vercel.app"
+        }
+      },
+      "id": "0a554730-b54a-490a-875a-7fc4a7c13854",
+      "name": "Webhook HR",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -480,
+        0
+      ],
+      "webhookId": "a94c1ca5-b361-4b86-89da-ac4f7f596a9a"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT json_build_object(\n  'totalCV', (SELECT COUNT(*) FROM public.\"CV_Parser\"),\n  'totalJobs', (SELECT COUNT(*) FROM public.\"Job_Postings\" WHERE LOWER(TRIM(COALESCE(status, ''))) NOT IN ('closed', 'đã đóng', 'inactive', 'deleted')),\n  'jobStats', COALESCE((\n    SELECT json_agg(json_build_object(\n      'job_id', j.job_id,\n      'job_title', j.job_title,\n      'status', j.status,\n      'candidate_count', (SELECT COUNT(*) FROM public.\"CV_Parser\" c WHERE c.\"job_id\" = j.job_id),\n      'matched_count', (SELECT COUNT(*) FROM public.\"CV_Match_Results\" m WHERE m.\"Mã tin tuyển dụng\" = j.job_id)\n    ))\n    FROM public.\"Job_Postings\" j\n  ), '[]'::json),\n  'decisionStats', COALESCE((\n    SELECT json_agg(json_build_object(\n      'decision', decision,\n      'count', total\n    ))\n    FROM (\n      SELECT COALESCE(NULLIF(TRIM(\"Quyết định của HR\"), ''), 'Chưa có quyết định') AS decision,\n             COUNT(*) AS total\n      FROM public.\"CV_Match_Results\"\n      GROUP BY COALESCE(NULLIF(TRIM(\"Quyết định của HR\"), ''), 'Chưa có quyết định')\n    ) d\n  ), '[]'::json),\n  'emailStats', COALESCE((\n    SELECT json_agg(json_build_object(\n      'status', email_status,\n      'count', total\n    ))\n    FROM (\n      SELECT COALESCE(NULLIF(TRIM(\"Trạng thái gửi email cho ứng viên\"), ''), 'Chưa cập nhật') AS email_status,\n             COUNT(*) AS total\n      FROM public.\"CV_Match_Results\"\n      GROUP BY COALESCE(NULLIF(TRIM(\"Trạng thái gửi email cho ứng viên\"), ''), 'Chưa cập nhật')\n    ) e\n  ), '[]'::json)\n) AS dashboard_data;",
+        "options": {}
+      },
+      "id": "bbdf1f8b-0d16-4bf4-ac94-1ea52f298edd",
+      "name": "Get HR Statistics",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -240,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "vq82LFvu2ueeqRZD",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const row = $input.first()?.json || {};\nlet stats = row.dashboard_data ?? {};\nif (typeof stats === 'string') {\n  try { stats = JSON.parse(stats); } catch { stats = {}; }\n}\nconst webhook = $('Webhook HR').first().json;\nconst message = String(webhook.body?.message || '').trim();\nif (!message) {\n  throw new Error('Không nhận được nội dung câu hỏi của HR.');\n}\nconst systemPrompt = `Bạn là trợ lý AI hỗ trợ bộ phận nhân sự của hệ thống AI CV Parsing Agent.\\n\\nNHIỆM VỤ:\\n- Trả lời câu hỏi về tình hình tuyển dụng và thống kê CV.\\n- Thống kê số lượng CV, số vị trí tuyển dụng và số ứng viên theo từng vị trí.\\n- Giải thích số lượng hồ sơ đã được đánh giá, quyết định của HR và trạng thái email.\\n- So sánh số lượng ứng viên giữa các vị trí.\\n- Đưa ra nhận xét dựa trên số liệu thực tế được cung cấp.\\n\\nQUY TẮC:\\n- Trả lời bằng tiếng Việt, rõ ràng, chuyên nghiệp.\\n- Chỉ sử dụng dữ liệu thống kê được cung cấp. Không tự bịa số liệu.\\n- Nếu dữ liệu không có, hãy nói rõ chưa có dữ liệu.\\n- Không tiết lộ tên, email, số điện thoại, nội dung CV hoặc thông tin cá nhân của ứng viên.\\n- Không tự ý thay đổi quyết định tuyển dụng hoặc dữ liệu trong hệ thống.\\n- Khi đưa ra nhận xét, phân biệt rõ số liệu thực tế và đề xuất.\\n\\nDỮ LIỆU THỐNG KÊ HIỆN TẠI:\\n${JSON.stringify(stats)}`;\nreturn [{ json: {\n  requestBody: {\n    model: 'openai/gpt-oss-120b',\n    messages: [\n      { role: 'system', content: systemPrompt },\n      { role: 'user', content: message }\n    ],\n    temperature: 0.3,\n    max_tokens: 1200\n  }\n} }];"
+      },
+      "id": "7cead91a-1bc4-403b-8c4c-e1abf956b9d5",
+      "name": "Prepare HR Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer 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"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json.requestBody) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "ad3fcc8b-c6bb-4f92-96f1-c439b54a3339",
+      "name": "Groq HR Chat",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { reply: $json.choices?.[0]?.message?.content || 'Xin lỗi, tôi chưa thể trả lời câu hỏi này.' } }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Access-Control-Allow-Origin",
+                "value": "https://cv-one-sigma-13.vercel.app"
+              }
+            ]
+          }
+        }
+      },
+      "id": "f71fa75d-764b-4544-8501-aa4f679999ac",
+      "name": "Respond to HR",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        480,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook HR": {
+      "main": [
+        [
+          {
+            "node": "Get HR Statistics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get HR Statistics": {
+      "main": [
+        [
+          {
+            "node": "Prepare HR Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare HR Prompt": {
+      "main": [
+        [
+          {
+            "node": "Groq HR Chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq HR Chat": {
+      "main": [
+        [
+          {
+            "node": "Respond to HR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "73913e45-7702-404c-8a94-b41e29a3ed6c",
+  "meta": {
+    "instanceId": "eee14b112b30926b290dc9ff284daa75e23e4dde372b00cba20e2a5c88fd4e8f"
+  },
+  "nodeGroups": [],
+  "id": "5Qima3DAEfY2CF9H",
+  "tags": []
+}
