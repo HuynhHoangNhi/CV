@@ -1155,7 +1155,7 @@ export default function CandidatePortal({
                             : 'bg-slate-50 border-slate-200 text-slate-400'
                         }`}>
                           {step.completed
-                            ? <CircleCheck2 size={19} />
+                            ? <CheckCircle2 size={19} />
                             : <CircleDot size={19} />}
                         </div>
 
