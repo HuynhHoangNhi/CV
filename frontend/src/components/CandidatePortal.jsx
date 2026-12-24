@@ -16,7 +16,7 @@ import {
   AlertCircle,
   CalendarDays,
   Eye,
-  CircleCheck,
+  CheckCircle2,
   CircleDot,
   ClipboardList
 } from 'lucide-react';
