@@ -635,22 +635,17 @@ export default function App() {
       ) : (
 
         <CandidatePortal
-          jobs={jobs}
-          parserCandidates={parserCandidates}
-          setParserCandidates={setParserCandidates}
-          matchResults={matchResults}
-          setMatchResults={setMatchResults}
-
-          // Webhook tải CV
-          webhookUrl={n8nConfig.uploadCvUrl}
-
-          // Đồng bộ dữ liệu
-          fetchSheetData={fetchSheetData}
-          isLoading={isLoading}
-
-          showToast={showToast}
-        />
-
+  jobs={jobs}
+  parserCandidates={parserCandidates}
+  setParserCandidates={setParserCandidates}
+  matchResults={matchResults}
+  setMatchResults={setMatchResults}
+  webhookUrl={n8nConfig.uploadCvUrl}
+  fetchSheetData={fetchSheetData}
+  isLoading={isLoading}
+  showToast={showToast}
+  user={currentUser}
+/>
       )}
 <ChatWidget
   user={currentUser}
