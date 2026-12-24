@@ -457,7 +457,41 @@ export default function CandidatePortal({
 
     return String(date);
   };
+// ==========================================
+// APPLICATION PROGRESS
+// ==========================================
 
+const getApplicationProgress = (application) => {
+  if (!application) return 0;
+
+  // Ưu tiên progress do WF6 trả về.
+  if (
+    application.progress !== null &&
+    application.progress !== undefined &&
+    application.progress !== ''
+  ) {
+    const value = Number(application.progress);
+
+    if (Number.isFinite(value)) {
+      return Math.max(0, Math.min(100, value));
+    }
+  }
+
+  // Dự phòng: tính từ timeline.
+  const timeline = Array.isArray(application.timeline)
+    ? application.timeline
+    : [];
+
+  if (timeline.length === 0) return 0;
+
+  const completed = timeline.filter(
+    step => step.completed === true
+  ).length;
+
+  return Math.round(
+    (completed / timeline.length) * 100
+  );
+};
   const getStatusConfig = (status) => {
     const configs = {
       'Under Review': {
@@ -1129,6 +1163,42 @@ export default function CandidatePortal({
                 )}
 
               </div>
+              {/* APPLICATION PROGRESS */}
+
+<div className="mt-5 p-4 bg-white border border-slate-200 rounded-xl">
+
+  <div className="flex items-center justify-between mb-2">
+
+    <p className="text-sm font-bold text-slate-800">
+      Tiến trình ứng tuyển
+    </p>
+
+    <p className="text-lg font-extrabold text-[#174EA6]">
+      {getApplicationProgress(selectedApplication)}%
+    </p>
+
+  </div>
+
+  <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
+
+    <div
+      className="h-full bg-[#174EA6] rounded-full transition-all duration-500"
+      style={{
+        width: `${getApplicationProgress(selectedApplication)}%`
+      }}
+    />
+
+  </div>
+
+  <p className="text-xs text-slate-500 mt-2">
+    Đã hoàn thành {selectedApplication.completed_steps ??
+      (selectedApplication.timeline || []).filter(
+        step => step.completed
+      ).length} / {selectedApplication.total_steps ??
+      (selectedApplication.timeline || []).length} bước.
+  </p>
+
+</div>
 
               {/* TIMELINE */}
 
@@ -1140,7 +1210,10 @@ export default function CandidatePortal({
 
                 <div className="space-y-0">
 
-                  {(selectedApplication.timeline || []).map((step, index) => (
+                  {(Array.isArray(selectedApplication.timeline)
+  ? selectedApplication.timeline
+  : []
+).map((step, index, timeline) => (
 
                     <div
                       key={step.key || index}
@@ -1159,7 +1232,7 @@ export default function CandidatePortal({
                             : <CircleDot size={19} />}
                         </div>
 
-                        {index !== selectedApplication.timeline.length - 1 && (
+                        {index !== timeline.length - 1 && (
                           <div className={`w-0.5 h-12 ${
                             step.completed
                               ? 'bg-emerald-300'
