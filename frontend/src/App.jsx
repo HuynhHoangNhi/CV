@@ -18,22 +18,23 @@ import {
 // ==============================
 // DEFAULT N8N VPS CONFIGURATION
 // ==============================
-
 const DEFAULT_N8N_CONFIG = {
   uploadCvUrl: 'https://cv-n8n.duckdns.org/webhook/upload-cv',
   jobManagementUrl: 'https://cv-n8n.duckdns.org/webhook/manage-jobs',
   hrDecisionUrl: 'https://cv-n8n.duckdns.org/webhook/hr-decision',
   getSheetDataUrl: 'https://cv-n8n.duckdns.org/webhook/get-sheet-data',
   candidateChatUrl: 'https://cv-n8n.duckdns.org/webhook/candidate-chat',
-  hrChatUrl: 'https://cv-n8n.duckdns.org/webhook/hr-chat'
+  hrChatUrl: 'https://cv-n8n.duckdns.org/webhook/hr-chat',
+  applicationTrackingUrl: 'https://cv-n8n.duckdns.org/webhook/get-my-applications'
 };
-
 // Danh sách email quản trị
 const ADMIN_EMAILS = [
   'huynhhoangnhi1902@gmail.com',
   'phanthi04072006@gmail.com',
   'uyenthu160706@gmail.com'
 ];
+// Mật khẩu demo dùng chung cho ứng viên
+const DEMO_CANDIDATE_PASSWORD = '123123';
 
 // Dữ liệu công việc mặc định
 const INITIAL_JOBS = [
@@ -318,49 +319,35 @@ export default function App() {
   // ==============================
 
   useEffect(() => {
-
-    if (currentUser) {
-      fetchSheetData();
-    }
-
-  }, [currentUser, fetchSheetData]);
-
+  if (currentUser?.role === 'admin') {
+    fetchSheetData();
+  }
+}, [currentUser, fetchSheetData]);
   // ==============================
   // LOGIN
   // ==============================
 
-  const handleLogin = (e) => {
+ 
+const handleLogin = async (e) => {
+  e.preventDefault();
 
-    e.preventDefault();
+  const email = loginEmail.trim().toLowerCase();
+  const password = loginPassword.trim();
 
-    const email = loginEmail.trim().toLowerCase();
-    const password = loginPassword.trim();
+  if (!email || !password) {
+    showToast('Vui lòng nhập email và mật khẩu.', 'error');
+    return;
+  }
 
-    if (!email) {
+  // 1. ĐĂNG NHẬP ADMIN
+  const isAdmin = ADMIN_EMAILS
+    .map(item => item.toLowerCase())
+    .includes(email);
 
-      showToast(
-        'Vui lòng nhập địa chỉ email.',
-        'error'
-      );
-
-      return;
-    }
-
-    if (!password) {
-
-      showToast(
-        'Vui lòng nhập mật khẩu.',
-        'error'
-      );
-
-      return;
-    }
-
-    const isAdmin = ADMIN_EMAILS.includes(email);
-
+  if (isAdmin) {
     const userData = {
       email,
-      role: isAdmin ? 'admin' : 'candidate'
+      role: 'admin'
     };
 
     setCurrentUser(userData);
@@ -373,12 +360,100 @@ export default function App() {
     setLoginPassword('');
 
     showToast(
-      isAdmin
-        ? 'Đăng nhập thành công với quyền Quản trị viên!'
-        : 'Đăng nhập thành công vào Cổng ứng viên!'
+      'Đăng nhập thành công với quyền Quản trị viên!'
     );
 
-  };
+    return;
+  }
+
+  // 2. KIỂM TRA MẬT KHẨU DEMO ỨNG VIÊN
+  if (password !== DEMO_CANDIDATE_PASSWORD) {
+    showToast('Mật khẩu demo không chính xác.', 'error');
+    return;
+  }
+
+  // 3. KIỂM TRA EMAIL TRONG W6
+  if (!n8nConfig.applicationTrackingUrl) {
+    showToast('Chưa cấu hình URL W6.', 'error');
+    return;
+  }
+
+  try {
+    setIsLoading(true);
+
+    const response = await fetch(
+      n8nConfig.applicationTrackingUrl,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({ email })
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error(
+        `W6 trả về lỗi HTTP ${response.status}`
+      );
+    }
+
+    const result = await response.json();
+
+    // Hỗ trợ các dạng dữ liệu trả về phổ biến từ n8n
+    const applications = Array.isArray(result)
+      ? result
+      : Array.isArray(result.applications)
+        ? result.applications
+        : Array.isArray(result.data)
+          ? result.data
+          : Array.isArray(result.output)
+            ? result.output
+            : [];
+
+    if (
+      result.success === false ||
+      applications.length === 0
+    ) {
+      showToast(
+        'Email này chưa có hồ sơ ứng tuyển trong hệ thống.',
+        'error'
+      );
+      return;
+    }
+
+    // 4. ĐĂNG NHẬP CANDIDATE THÀNH CÔNG
+    const userData = {
+      email,
+      role: 'candidate'
+    };
+
+    setCurrentUser(userData);
+
+    localStorage.setItem(
+      'recruit_user',
+      JSON.stringify(userData)
+    );
+
+    setLoginPassword('');
+
+    showToast(
+      'Đăng nhập thành công vào Cổng ứng viên!'
+    );
+
+  } catch (error) {
+    console.error('Candidate login error:', error);
+
+    showToast(
+      error.message || 'Không thể kết nối W6. Vui lòng thử lại.',
+      'error'
+    );
+
+  } finally {
+    setIsLoading(false);
+  }
+};
 
   // ==============================
   // LOGOUT
@@ -641,6 +716,7 @@ export default function App() {
   matchResults={matchResults}
   setMatchResults={setMatchResults}
   webhookUrl={n8nConfig.uploadCvUrl}
+  trackingWebhookUrl={n8nConfig.applicationTrackingUrl}
   fetchSheetData={fetchSheetData}
   isLoading={isLoading}
   showToast={showToast}
