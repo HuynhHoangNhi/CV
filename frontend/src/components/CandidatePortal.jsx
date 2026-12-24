@@ -13,10 +13,18 @@ import {
   ChevronRight,
   RefreshCw,
   ShieldCheck,
-  AlertCircle
+  AlertCircle,
+  CalendarDays,
+  Eye,
+  CircleCheck,
+  CircleDot,
+  ClipboardList
 } from 'lucide-react';
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
+
+const TRACKING_WEBHOOK_URL =
+  'https://cv-n8n.duckdns.org/webhook/get-my-applications';
 
 export default function CandidatePortal({
   jobs = [],
@@ -27,17 +35,29 @@ export default function CandidatePortal({
   webhookUrl,
   fetchSheetData,
   isLoading = false,
-  showToast
+  showToast,
+  user
 }) {
+  // ==========================================
+  // STATES
+  // ==========================================
+
   const [searchJob, setSearchJob] = useState('');
   const [selectedJob, setSelectedJob] = useState(null);
   const [showApplyModal, setShowApplyModal] = useState(false);
   const [applyFile, setApplyFile] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // ==============================
+  const [activeTab, setActiveTab] = useState('jobs');
+
+  const [applications, setApplications] = useState([]);
+  const [isLoadingApplications, setIsLoadingApplications] = useState(false);
+  const [applicationError, setApplicationError] = useState('');
+  const [selectedApplication, setSelectedApplication] = useState(null);
+
+  // ==========================================
   // NOTIFICATION
-  // ==============================
+  // ==========================================
 
   const notify = (message, type = 'success') => {
     if (typeof showToast === 'function') {
@@ -45,9 +65,90 @@ export default function CandidatePortal({
     }
   };
 
-  // ==============================
+  // ==========================================
+  // GET CANDIDATE EMAIL
+  // ==========================================
+
+  const getCandidateEmail = () => {
+    if (user?.email) {
+      return String(user.email).trim();
+    }
+
+    try {
+      const savedUser = JSON.parse(
+        localStorage.getItem('recruit_user') || 'null'
+      );
+
+      return String(savedUser?.email || '').trim();
+    } catch {
+      return '';
+    }
+  };
+
+  // ==========================================
+  // FETCH APPLICATION HISTORY - W6
+  // ==========================================
+
+  const fetchMyApplications = async () => {
+    const email = getCandidateEmail();
+
+    if (!email) {
+      setApplicationError(
+        'Không tìm thấy email tài khoản đăng nhập.'
+      );
+      setApplications([]);
+      return;
+    }
+
+    setIsLoadingApplications(true);
+    setApplicationError('');
+
+    try {
+      const response = await fetch(TRACKING_WEBHOOK_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          email
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error(
+          `Không thể kết nối W6. HTTP ${response.status}`
+        );
+      }
+
+      const result = await response.json();
+
+      if (result.success !== true) {
+        throw new Error(
+          result.message || 'Không thể tải lịch sử ứng tuyển.'
+        );
+      }
+
+      setApplications(
+        Array.isArray(result.applications)
+          ? result.applications
+          : []
+      );
+
+    } catch (error) {
+      console.error('W6 application tracking error:', error);
+
+      setApplicationError(
+        error.message || 'Không thể kết nối hệ thống.'
+      );
+
+    } finally {
+      setIsLoadingApplications(false);
+    }
+  };
+
+  // ==========================================
   // JOB STATUS
-  // ==============================
+  // ==========================================
 
   const isJobOpen = (job) => {
     if (!job) return false;
@@ -70,13 +171,15 @@ export default function CandidatePortal({
       return false;
     }
 
-    // Kiểm tra hạn nộp nếu có
     if (job.deadline) {
       const deadline = new Date(
         `${String(job.deadline).slice(0, 10)}T23:59:59`
       );
 
-      if (!Number.isNaN(deadline.getTime()) && deadline < new Date()) {
+      if (
+        !Number.isNaN(deadline.getTime()) &&
+        deadline < new Date()
+      ) {
         return false;
       }
     }
@@ -84,9 +187,9 @@ export default function CandidatePortal({
     return true;
   };
 
-  // ==============================
+  // ==========================================
   // FILTER JOBS
-  // ==============================
+  // ==========================================
 
   const filteredJobs = useMemo(() => {
     const safeJobs = Array.isArray(jobs) ? jobs : [];
@@ -98,7 +201,10 @@ export default function CandidatePortal({
         return false;
       }
 
-      const title = String(job.job_title || '').toLowerCase();
+      const title = String(
+        job.job_title || ''
+      ).toLowerCase();
+
       const description = String(
         job.job_description || ''
       ).toLowerCase();
@@ -115,13 +221,16 @@ export default function CandidatePortal({
     });
   }, [jobs, searchJob]);
 
-  // ==============================
+  // ==========================================
   // OPEN APPLY MODAL
-  // ==============================
+  // ==========================================
 
   const openApplyModal = (job) => {
     if (!isJobOpen(job)) {
-      notify('Vị trí tuyển dụng này đã đóng.', 'error');
+      notify(
+        'Vị trí tuyển dụng này đã đóng.',
+        'error'
+      );
       return;
     }
 
@@ -130,9 +239,9 @@ export default function CandidatePortal({
     setShowApplyModal(true);
   };
 
-  // ==============================
+  // ==========================================
   // CLOSE APPLY MODAL
-  // ==============================
+  // ==========================================
 
   const closeApplyModal = () => {
     if (isSubmitting) return;
@@ -142,9 +251,9 @@ export default function CandidatePortal({
     setSelectedJob(null);
   };
 
-  // ==============================
+  // ==========================================
   // SELECT CV FILE
-  // ==============================
+  // ==========================================
 
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
@@ -162,21 +271,33 @@ export default function CandidatePortal({
       !file.type || file.type === 'application/pdf';
 
     if (!isPdfExtension || !isPdfMime) {
-      notify('Vui lòng chọn tệp có định dạng PDF.', 'error');
+      notify(
+        'Vui lòng chọn tệp có định dạng PDF.',
+        'error'
+      );
+
       e.target.value = '';
       setApplyFile(null);
       return;
     }
 
     if (file.size === 0) {
-      notify('Tệp CV đang trống. Vui lòng chọn tệp khác.', 'error');
+      notify(
+        'Tệp CV đang trống. Vui lòng chọn tệp khác.',
+        'error'
+      );
+
       e.target.value = '';
       setApplyFile(null);
       return;
     }
 
     if (file.size > MAX_FILE_SIZE) {
-      notify('Dung lượng CV không được vượt quá 10MB.', 'error');
+      notify(
+        'Dung lượng CV không được vượt quá 10MB.',
+        'error'
+      );
+
       e.target.value = '';
       setApplyFile(null);
       return;
@@ -185,9 +306,9 @@ export default function CandidatePortal({
     setApplyFile(file);
   };
 
-  // ==============================
-  // SUBMIT APPLICATION
-  // ==============================
+  // ==========================================
+  // SUBMIT APPLICATION - W1
+  // ==========================================
 
   const handleApplySubmit = async (e) => {
     e.preventDefault();
@@ -200,7 +321,10 @@ export default function CandidatePortal({
     }
 
     if (!isJobOpen(selectedJob)) {
-      notify('Vị trí tuyển dụng này đã đóng.', 'error');
+      notify(
+        'Vị trí tuyển dụng này đã đóng.',
+        'error'
+      );
       return;
     }
 
@@ -210,17 +334,18 @@ export default function CandidatePortal({
     }
 
     if (!webhookUrl) {
-      notify('Chưa cấu hình URL nhận hồ sơ.', 'error');
+      notify(
+        'Chưa cấu hình URL nhận hồ sơ.',
+        'error'
+      );
       return;
     }
 
     setIsSubmitting(true);
 
     try {
-      // Tạo multipart/form-data gửi tới n8n
       const formData = new FormData();
 
-      // Phải trùng tên binary property của Webhook WF1
       formData.append('data', applyFile);
 
       formData.append(
@@ -262,7 +387,6 @@ export default function CandidatePortal({
         );
       }
 
-      // Chỉ chấp nhận phản hồi thành công rõ ràng
       if (result.success !== true) {
         throw new Error(
           result.message ||
@@ -276,18 +400,19 @@ export default function CandidatePortal({
         'success'
       );
 
-      // Đóng form sau khi webhook xác nhận thành công
       setShowApplyModal(false);
       setApplyFile(null);
       setSelectedJob(null);
 
-      // Đồng bộ lại dữ liệu từ Google Sheets
       if (typeof fetchSheetData === 'function') {
         await fetchSheetData();
       }
 
     } catch (error) {
-      console.error('Lỗi gửi hồ sơ ứng tuyển:', error);
+      console.error(
+        'Lỗi gửi hồ sơ ứng tuyển:',
+        error
+      );
 
       notify(
         error.message ||
@@ -295,17 +420,14 @@ export default function CandidatePortal({
         'error'
       );
 
-      // Không tạo dữ liệu ứng viên giả.
-      // Giữ nguyên form và tệp CV để người dùng thử lại.
-
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // ==============================
-  // FORMAT FILE SIZE
-  // ==============================
+  // ==========================================
+  // FORMAT HELPERS
+  // ==========================================
 
   const formatFileSize = (size) => {
     if (size < 1024 * 1024) {
@@ -315,14 +437,88 @@ export default function CandidatePortal({
     return `${(size / (1024 * 1024)).toFixed(2)} MB`;
   };
 
-  // ==============================
+  const formatScore = (score) => {
+    if (
+      score === null ||
+      score === undefined ||
+      score === ''
+    ) {
+      return 'N/A';
+    }
+
+    const value = String(score).trim();
+
+    return value.includes('%')
+      ? value
+      : `${value}%`;
+  };
+
+  const formatDate = (date) => {
+    if (!date) return 'Chưa cập nhật';
+
+    return String(date);
+  };
+
+  const getStatusConfig = (status) => {
+    const configs = {
+      'Under Review': {
+        label: 'Đang xét duyệt',
+        className:
+          'bg-amber-50 text-amber-700 border-amber-200'
+      },
+
+      'Interview Scheduled': {
+        label: 'Đã lên lịch phỏng vấn',
+        className:
+          'bg-indigo-50 text-indigo-700 border-indigo-200'
+      },
+
+      'Approved': {
+        label: 'Đã được HR chấp thuận',
+        className:
+          'bg-emerald-50 text-emerald-700 border-emerald-200'
+      },
+
+      'Rejected': {
+        label: 'Đã từ chối',
+        className:
+          'bg-rose-50 text-rose-700 border-rose-200'
+      }
+    };
+
+    return configs[status] || configs['Under Review'];
+  };
+
+  // ==========================================
+  // APPLICATION STATISTICS
+  // ==========================================
+
+  const applicationStats = {
+    total: applications.length,
+
+    reviewing: applications.filter(
+      item => item.status === 'Under Review'
+    ).length,
+
+    interview: applications.filter(
+      item => item.status === 'Interview Scheduled'
+    ).length,
+
+    rejected: applications.filter(
+      item => item.status === 'Rejected'
+    ).length
+  };
+
+  // ==========================================
   // RENDER
-  // ==============================
+  // ==========================================
 
   return (
     <div className="min-h-screen bg-[#F3F6FC] text-slate-800 font-sans pb-24">
 
-      {/* ================= HERO BANNER ================= */}
+      {/* ======================================
+          HERO BANNER
+      ====================================== */}
 
       <section className="bg-[#174EA6] text-white pt-12 pb-14 px-6 shadow-md">
 
@@ -345,6 +541,7 @@ export default function CandidatePortal({
           </p>
 
           {/* SEARCH */}
+
           <div className="bg-white rounded-xl p-2 flex items-center shadow-lg border border-slate-200 max-w-2xl mx-auto focus-within:ring-2 focus-within:ring-blue-300 transition-all">
 
             <Search className="w-5 h-5 text-slate-400 ml-3 shrink-0" />
@@ -371,6 +568,8 @@ export default function CandidatePortal({
             <button
               type="button"
               onClick={() => {
+                setActiveTab('jobs');
+
                 document.getElementById('job-listings')?.scrollIntoView({
                   behavior: 'smooth'
                 });
@@ -381,165 +580,692 @@ export default function CandidatePortal({
             </button>
 
           </div>
+
         </div>
       </section>
 
-      {/* ================= JOB LISTINGS ================= */}
+      {/* ======================================
+          CANDIDATE NAVIGATION
+      ====================================== */}
 
-      <section
-        id="job-listings"
-        className="max-w-5xl mx-auto px-4 sm:px-6 mt-8"
-      >
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 mt-6">
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-
-          <div className="flex items-center gap-2">
-
-            <h2 className="text-lg font-bold text-slate-800 tracking-tight">
-              Vị Trí Đang Tuyển Dụng
-            </h2>
-
-            <span className="bg-[#174EA6]/10 text-[#174EA6] text-xs font-bold px-2.5 py-1 rounded-md border border-[#174EA6]/20">
-              {filteredJobs.length} vị trí
-            </span>
-
-          </div>
+        <div className="bg-white p-1.5 rounded-xl border border-slate-200 shadow-sm flex gap-2">
 
           <button
             type="button"
-            onClick={() => fetchSheetData?.()}
-            disabled={isLoading}
-            className="text-xs bg-white hover:bg-slate-50 text-[#174EA6] font-semibold px-3.5 py-2 rounded-lg border border-slate-200 shadow-sm transition-colors flex items-center gap-2 w-fit disabled:opacity-50"
+            onClick={() => {
+              setActiveTab('jobs');
+              setSelectedApplication(null);
+            }}
+            className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-lg text-sm font-semibold transition-all ${
+              activeTab === 'jobs'
+                ? 'bg-[#174EA6] text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
           >
+            <Briefcase size={17} />
+            Tìm việc
+          </button>
 
-            <RefreshCw
-              className={`w-3.5 h-3.5 text-[#174EA6] ${
-                isLoading ? 'animate-spin' : ''
-              }`}
-            />
-
-            Làm mới danh sách
-
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('applications');
+              setSelectedJob(null);
+              setShowApplyModal(false);
+              setSelectedApplication(null);
+              setApplications([]);
+              fetchMyApplications();
+            }}
+            className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-lg text-sm font-semibold transition-all ${
+              activeTab === 'applications'
+                ? 'bg-[#174EA6] text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <ClipboardList size={17} />
+            My Applications
           </button>
 
         </div>
 
-        {/* JOB LIST */}
-        <div className="grid gap-4">
+      </div>
 
-          {filteredJobs.length === 0 ? (
+      {/* ======================================
+          MY APPLICATIONS
+      ====================================== */}
 
-            <div className="bg-white rounded-xl p-12 text-center border border-slate-200 shadow-sm">
+      {activeTab === 'applications' && (
 
-              <Briefcase className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+        <section className="max-w-5xl mx-auto px-4 sm:px-6 mt-8">
 
-              <p className="text-slate-600 font-semibold text-sm">
-                Không tìm thấy vị trí tuyển dụng
+          {/* HEADER */}
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+
+            <div>
+              <h2 className="text-2xl font-extrabold text-slate-800">
+                My Applications
+              </h2>
+
+              <p className="text-sm text-slate-500 mt-1">
+                Theo dõi lịch sử và tiến trình các hồ sơ ứng tuyển của bạn.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={fetchMyApplications}
+              disabled={isLoadingApplications}
+              className="flex items-center justify-center gap-2 px-4 py-2.5 bg-white border border-slate-200 rounded-lg text-sm font-semibold text-[#174EA6] hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw
+                size={16}
+                className={
+                  isLoadingApplications
+                    ? 'animate-spin'
+                    : ''
+                }
+              />
+
+              Làm mới
+            </button>
+
+          </div>
+
+          {/* STATISTICS */}
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+
+            {[
+              {
+                label: 'Tổng hồ sơ',
+                value: applicationStats.total,
+                icon: FileText,
+                color: 'text-blue-600'
+              },
+              {
+                label: 'Đang xét duyệt',
+                value: applicationStats.reviewing,
+                icon: Clock,
+                color: 'text-amber-600'
+              },
+              {
+                label: 'Đã lên lịch PV',
+                value: applicationStats.interview,
+                icon: CalendarDays,
+                color: 'text-indigo-600'
+              },
+              {
+                label: 'Đã từ chối',
+                value: applicationStats.rejected,
+                icon: AlertCircle,
+                color: 'text-rose-600'
+              }
+            ].map((item, index) => {
+              const Icon = item.icon;
+
+              return (
+                <div
+                  key={index}
+                  className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm"
+                >
+                  <div className="flex items-center justify-between mb-3">
+
+                    <span className="text-xs text-slate-500 font-medium">
+                      {item.label}
+                    </span>
+
+                    <Icon
+                      size={18}
+                      className={item.color}
+                    />
+
+                  </div>
+
+                  <p className="text-2xl font-extrabold text-slate-800">
+                    {item.value}
+                  </p>
+                </div>
+              );
+            })}
+
+          </div>
+
+          {/* ERROR */}
+
+          {applicationError && (
+            <div className="bg-rose-50 border border-rose-200 text-rose-700 rounded-xl p-4 mb-5 flex gap-2 text-sm">
+
+              <AlertCircle size={18} className="shrink-0" />
+
+              <div>
+                <p className="font-semibold">
+                  Không thể tải lịch sử ứng tuyển
+                </p>
+
+                <p className="mt-1">
+                  {applicationError}
+                </p>
+              </div>
+
+            </div>
+          )}
+
+          {/* LOADING */}
+
+          {isLoadingApplications ? (
+
+            <div className="bg-white rounded-xl border border-slate-200 p-12 text-center">
+
+              <RefreshCw className="w-8 h-8 text-[#174EA6] animate-spin mx-auto mb-3" />
+
+              <p className="text-sm font-semibold text-slate-700">
+                Đang tải lịch sử ứng tuyển...
               </p>
 
-              <p className="text-slate-400 text-xs mt-1">
-                Thử thay đổi từ khóa tìm kiếm hoặc quay lại sau.
+            </div>
+
+          ) : applications.length === 0 && !applicationError ? (
+
+            /* EMPTY STATE */
+
+            <div className="bg-white rounded-xl border border-slate-200 p-12 text-center shadow-sm">
+
+              <FileText className="w-12 h-12 text-slate-300 mx-auto mb-3" />
+
+              <h3 className="font-bold text-slate-700">
+                Chưa có hồ sơ ứng tuyển
+              </h3>
+
+              <p className="text-sm text-slate-400 mt-2">
+                Các hồ sơ đã được AI phân tích sẽ xuất hiện tại đây.
               </p>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('jobs')}
+                className="mt-5 px-5 py-2.5 bg-[#174EA6] text-white rounded-lg text-sm font-semibold hover:bg-[#0d3c85]"
+              >
+                Khám phá việc làm
+              </button>
 
             </div>
 
           ) : (
 
-            filteredJobs.map((job, index) => (
+            /* APPLICATION LIST */
 
-              <article
-                key={job.job_id || index}
-                className="bg-white rounded-xl p-6 shadow-sm hover:shadow-md border border-slate-200 hover:border-[#174EA6]/40 transition-all flex flex-col md:flex-row md:items-center justify-between gap-6"
-              >
+            <div className="space-y-4">
 
-                {/* JOB INFORMATION */}
-                <div className="space-y-3 flex-1 min-w-0">
+              {applications.map((application, index) => {
 
-                  <div className="flex flex-wrap items-center gap-2">
+                const status = getStatusConfig(
+                  application.status
+                );
 
-                    <span className="bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded text-xs font-mono font-bold border border-slate-200">
-                      {job.job_id || 'N/A'}
-                    </span>
-
-                    <span className="bg-[#174EA6]/10 text-[#174EA6] px-2.5 py-0.5 rounded text-xs font-semibold border border-[#174EA6]/20 flex items-center gap-1">
-                      <MapPin className="w-3 h-3" />
-                      {job.work_type || 'Chưa cập nhật'}
-                    </span>
-
-                    <span className="bg-emerald-50 text-emerald-700 px-2.5 py-0.5 rounded text-xs font-semibold border border-emerald-200">
-                      Đang nhận hồ sơ
-                    </span>
-
-                  </div>
-
-                  <h3 className="text-xl font-bold text-slate-800 tracking-tight">
-                    {job.job_title || 'Chưa có tên vị trí'}
-                  </h3>
-
-                  <p className="text-slate-600 text-sm line-clamp-2 leading-relaxed font-normal">
-                    {job.job_description || 'Chưa có mô tả công việc.'}
-                  </p>
-
-                  <div className="flex flex-wrap items-center gap-6 text-xs text-slate-500 pt-1 font-medium">
-
-                    <span className="flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-slate-400" />
-
-                      Hạn nộp:
-
-                      <strong className="text-slate-700">
-                        {job.deadline || 'Chưa cập nhật'}
-                      </strong>
-                    </span>
-
-                  </div>
-
-                </div>
-
-                {/* ACTIONS */}
-                <div className="flex items-center gap-2.5 shrink-0 pt-4 md:pt-0 border-t md:border-t-0 border-slate-100">
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedJob(job);
-                      setShowApplyModal(false);
-                    }}
-                    className="px-4 py-2 text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-semibold transition-colors border border-slate-200"
+                return (
+                  <article
+                    key={`${application.application_id || 'application'}-${index}`}
+                    className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 shadow-sm hover:shadow-md transition-shadow"
                   >
-                    Xem chi tiết
-                  </button>
 
-                  <button
-                    type="button"
-                    onClick={() => openApplyModal(job)}
-                    className="px-4 py-2 bg-[#174EA6] hover:bg-[#0d3c85] text-white rounded-lg text-xs font-semibold shadow-sm transition-colors flex items-center gap-1.5"
-                  >
-                    Ứng tuyển
+                    <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
 
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
+                      {/* JOB INFORMATION */}
 
-                </div>
+                      <div className="flex-1 min-w-0">
 
-              </article>
+                        <div className="flex flex-wrap items-center gap-2 mb-3">
 
-            ))
+                          <span className="text-xs font-mono font-bold bg-slate-100 text-slate-600 px-2.5 py-1 rounded">
+                            {application.job_id || 'N/A'}
+                          </span>
+
+                          <span className={`text-xs font-semibold border px-2.5 py-1 rounded-md ${status.className}`}>
+                            {status.label}
+                          </span>
+
+                        </div>
+
+                        <h3 className="text-lg font-bold text-slate-800">
+                          {application.job_title || 'Chưa có tên vị trí'}
+                        </h3>
+
+                        <p className="text-xs text-slate-500 mt-2">
+                          Application ID:{' '}
+                          {application.application_id || 'N/A'}
+                        </p>
+
+                        <div className="flex flex-wrap gap-4 mt-4 text-xs text-slate-500">
+
+                          <span className="flex items-center gap-1.5">
+                            <CalendarDays size={14} />
+
+                            AI đánh giá:{' '}
+                            {formatDate(application.evaluated_at)}
+                          </span>
+
+                          {application.interview_date && (
+                            <span className="flex items-center gap-1.5 text-indigo-600 font-medium">
+
+                              <Clock size={14} />
+
+                              Phỏng vấn:{' '}
+                              {application.interview_date}
+
+                              {application.interview_time
+                                ? ` - ${application.interview_time}`
+                                : ''}
+
+                            </span>
+                          )}
+
+                        </div>
+
+                      </div>
+
+                      {/* SCORE AND ACTION */}
+
+                      <div className="md:text-right shrink-0">
+
+                        <p className="text-xs text-slate-500 mb-1">
+                          AI Match Score
+                        </p>
+
+                        <p className="text-2xl font-extrabold text-[#174EA6]">
+                          {formatScore(application.match_score)}
+                        </p>
+
+                        <button
+                          type="button"
+                          onClick={() => setSelectedApplication(application)}
+                          className="mt-3 inline-flex items-center gap-2 px-4 py-2 bg-[#174EA6]/10 hover:bg-[#174EA6]/20 text-[#174EA6] rounded-lg text-xs font-bold transition-colors"
+                        >
+                          <Eye size={15} />
+
+                          Xem tiến trình
+
+                          <ChevronRight size={14} />
+                        </button>
+
+                      </div>
+
+                    </div>
+
+                  </article>
+                );
+              })}
+
+            </div>
 
           )}
 
+        </section>
+
+      )}
+
+      {/* ======================================
+          JOB LISTINGS
+      ====================================== */}
+
+      {activeTab === 'jobs' && (
+
+        <section
+          id="job-listings"
+          className="max-w-5xl mx-auto px-4 sm:px-6 mt-8"
+        >
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+
+            <div className="flex items-center gap-2">
+
+              <h2 className="text-lg font-bold text-slate-800 tracking-tight">
+                Vị Trí Đang Tuyển Dụng
+              </h2>
+
+              <span className="bg-[#174EA6]/10 text-[#174EA6] text-xs font-bold px-2.5 py-1 rounded-md border border-[#174EA6]/20">
+                {filteredJobs.length} vị trí
+              </span>
+
+            </div>
+
+            <button
+              type="button"
+              onClick={() => fetchSheetData?.()}
+              disabled={isLoading}
+              className="text-xs bg-white hover:bg-slate-50 text-[#174EA6] font-semibold px-3.5 py-2 rounded-lg border border-slate-200 shadow-sm transition-colors flex items-center gap-2 w-fit disabled:opacity-50"
+            >
+
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-[#174EA6] ${
+                  isLoading ? 'animate-spin' : ''
+                }`}
+              />
+
+              Làm mới danh sách
+
+            </button>
+
+          </div>
+
+          {/* JOB LIST */}
+
+          <div className="grid gap-4">
+
+            {filteredJobs.length === 0 ? (
+
+              <div className="bg-white rounded-xl p-12 text-center border border-slate-200 shadow-sm">
+
+                <Briefcase className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+
+                <p className="text-slate-600 font-semibold text-sm">
+                  Không tìm thấy vị trí tuyển dụng
+                </p>
+
+                <p className="text-slate-400 text-xs mt-1">
+                  Thử thay đổi từ khóa tìm kiếm hoặc quay lại sau.
+                </p>
+
+              </div>
+
+            ) : (
+
+              filteredJobs.map((job, index) => (
+
+                <article
+                  key={job.job_id || index}
+                  className="bg-white rounded-xl p-6 shadow-sm hover:shadow-md border border-slate-200 hover:border-[#174EA6]/40 transition-all flex flex-col md:flex-row md:items-center justify-between gap-6"
+                >
+
+                  {/* JOB INFORMATION */}
+
+                  <div className="space-y-3 flex-1 min-w-0">
+
+                    <div className="flex flex-wrap items-center gap-2">
+
+                      <span className="bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded text-xs font-mono font-bold border border-slate-200">
+                        {job.job_id || 'N/A'}
+                      </span>
+
+                      <span className="bg-[#174EA6]/10 text-[#174EA6] px-2.5 py-0.5 rounded text-xs font-semibold border border-[#174EA6]/20 flex items-center gap-1">
+                        <MapPin className="w-3 h-3" />
+                        {job.work_type || 'Chưa cập nhật'}
+                      </span>
+
+                      <span className="bg-emerald-50 text-emerald-700 px-2.5 py-0.5 rounded text-xs font-semibold border border-emerald-200">
+                        Đang nhận hồ sơ
+                      </span>
+
+                    </div>
+
+                    <h3 className="text-xl font-bold text-slate-800 tracking-tight">
+                      {job.job_title || 'Chưa có tên vị trí'}
+                    </h3>
+
+                    <p className="text-slate-600 text-sm line-clamp-2 leading-relaxed font-normal">
+                      {job.job_description || 'Chưa có mô tả công việc.'}
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-6 text-xs text-slate-500 pt-1 font-medium">
+
+                      <span className="flex items-center gap-1.5">
+
+                        <Clock className="w-3.5 h-3.5 text-slate-400" />
+
+                        Hạn nộp:
+
+                        <strong className="text-slate-700">
+                          {job.deadline || 'Chưa cập nhật'}
+                        </strong>
+
+                      </span>
+
+                    </div>
+
+                  </div>
+
+                  {/* ACTIONS */}
+
+                  <div className="flex items-center gap-2.5 shrink-0 pt-4 md:pt-0 border-t md:border-t-0 border-slate-100">
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedJob(job);
+                        setShowApplyModal(false);
+                      }}
+                      className="px-4 py-2 text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-semibold transition-colors border border-slate-200"
+                    >
+                      Xem chi tiết
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openApplyModal(job)}
+                      className="px-4 py-2 bg-[#174EA6] hover:bg-[#0d3c85] text-white rounded-lg text-xs font-semibold shadow-sm transition-colors flex items-center gap-1.5"
+                    >
+                      Ứng tuyển
+
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+
+                  </div>
+
+                </article>
+
+              ))
+
+            )}
+
+          </div>
+
+        </section>
+
+      )}
+
+      {/* ======================================
+          APPLICATION TIMELINE MODAL
+      ====================================== */}
+
+      {selectedApplication && (
+
+        <div className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+
+          <div className="bg-white rounded-xl max-w-xl w-full max-h-[90vh] overflow-y-auto shadow-2xl">
+
+            {/* HEADER */}
+
+            <div className="sticky top-0 bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between z-10">
+
+              <div>
+                <h3 className="text-lg font-bold text-slate-800">
+                  Application Details
+                </h3>
+
+                <p className="text-xs text-slate-500 mt-1">
+                  {selectedApplication.application_id || 'Application'}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSelectedApplication(null)}
+                className="p-2 rounded-lg hover:bg-slate-100 text-slate-500"
+              >
+                <X size={20} />
+              </button>
+
+            </div>
+
+            {/* CONTENT */}
+
+            <div className="p-6">
+
+              <h2 className="text-xl font-extrabold text-slate-800">
+                {selectedApplication.job_title}
+              </h2>
+
+              <p className="text-sm text-slate-500 mt-1">
+                {selectedApplication.job_id}
+              </p>
+
+              {/* MATCH SCORE */}
+
+              <div className="mt-5 p-4 bg-blue-50 border border-blue-100 rounded-xl">
+
+                <p className="text-xs text-blue-700 font-semibold">
+                  AI MATCH SCORE
+                </p>
+
+                <p className="text-3xl font-extrabold text-[#174EA6] mt-1">
+                  {formatScore(selectedApplication.match_score)}
+                </p>
+
+                {selectedApplication.recommendation && (
+                  <p className="text-xs text-slate-600 mt-2">
+                    {selectedApplication.recommendation}
+                  </p>
+                )}
+
+              </div>
+
+              {/* TIMELINE */}
+
+              <div className="mt-7">
+
+                <h4 className="font-bold text-slate-800 mb-5">
+                  Application Timeline
+                </h4>
+
+                <div className="space-y-0">
+
+                  {(selectedApplication.timeline || []).map((step, index) => (
+
+                    <div
+                      key={step.key || index}
+                      className="flex gap-4 relative"
+                    >
+
+                      <div className="flex flex-col items-center">
+
+                        <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 border-2 ${
+                          step.completed
+                            ? 'bg-emerald-50 border-emerald-500 text-emerald-600'
+                            : 'bg-slate-50 border-slate-200 text-slate-400'
+                        }`}>
+                          {step.completed
+                            ? <CircleCheck size={19} />
+                            : <CircleDot size={19} />}
+                        </div>
+
+                        {index !== selectedApplication.timeline.length - 1 && (
+                          <div className={`w-0.5 h-12 ${
+                            step.completed
+                              ? 'bg-emerald-300'
+                              : 'bg-slate-200'
+                          }`} />
+                        )}
+
+                      </div>
+
+                      <div className="pb-8 pt-1">
+
+                        <p className={`text-sm font-bold ${
+                          step.completed
+                            ? 'text-slate-800'
+                            : 'text-slate-400'
+                        }`}>
+                          {step.title}
+                        </p>
+
+                        <p className="text-xs text-slate-500 mt-1">
+                          {step.description}
+                        </p>
+
+                        {step.date && (
+                          <p className="text-[11px] text-slate-400 mt-1">
+                            {step.date}
+                          </p>
+                        )}
+
+                      </div>
+
+                    </div>
+
+                  ))}
+
+                  {(!selectedApplication.timeline ||
+                    selectedApplication.timeline.length === 0) && (
+                    <p className="text-sm text-slate-400">
+                      Chưa có dữ liệu tiến trình.
+                    </p>
+                  )}
+
+                </div>
+
+              </div>
+
+              {/* INTERVIEW SCHEDULE */}
+
+              {selectedApplication.interview_date && (
+
+                <div className="mt-2 p-4 bg-indigo-50 border border-indigo-100 rounded-xl">
+
+                  <div className="flex items-center gap-2 text-indigo-700 font-bold text-sm">
+                    <CalendarDays size={17} />
+                    Interview Schedule
+                  </div>
+
+                  <p className="text-sm text-slate-700 mt-2">
+                    Ngày: {selectedApplication.interview_date}
+                  </p>
+
+                  {selectedApplication.interview_time && (
+                    <p className="text-sm text-slate-700 mt-1">
+                      Giờ: {selectedApplication.interview_time}
+                    </p>
+                  )}
+
+                </div>
+
+              )}
+
+            </div>
+
+            {/* FOOTER */}
+
+            <div className="px-6 py-4 border-t border-slate-200 flex justify-end">
+
+              <button
+                type="button"
+                onClick={() => setSelectedApplication(null)}
+                className="px-5 py-2.5 bg-[#174EA6] hover:bg-[#0d3c85] text-white rounded-lg text-sm font-semibold"
+              >
+                Đóng
+              </button>
+
+            </div>
+
+          </div>
+
         </div>
-      </section>
 
-      {/* ================= DETAIL MODAL ================= */}
+      )}
 
-      {selectedJob && !showApplyModal && (
+      {/* ======================================
+          JOB DETAIL MODAL
+      ====================================== */}
+
+      {activeTab === 'jobs' && selectedJob && !showApplyModal && (
 
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
 
           <div className="bg-white rounded-xl max-w-2xl w-full max-h-[85vh] overflow-hidden shadow-2xl flex flex-col border border-slate-200">
 
             {/* MODAL HEADER */}
+
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-white sticky top-0 z-10">
 
               <div className="flex items-center gap-2.5">
@@ -565,6 +1291,7 @@ export default function CandidatePortal({
             </div>
 
             {/* DETAIL CONTENT */}
+
             <div className="px-6 py-6 overflow-y-auto space-y-6">
 
               <div>
@@ -596,6 +1323,7 @@ export default function CandidatePortal({
               </div>
 
               {/* DESCRIPTION */}
+
               <div className="space-y-1.5">
 
                 <h4 className="font-bold text-slate-800 text-sm">
@@ -609,6 +1337,7 @@ export default function CandidatePortal({
               </div>
 
               {/* REQUIRED SKILLS */}
+
               <div>
 
                 <h4 className="font-bold text-slate-800 mb-1.5 text-sm">
@@ -642,6 +1371,7 @@ export default function CandidatePortal({
               </div>
 
               {/* PREFERRED SKILLS */}
+
               <div>
 
                 <h4 className="font-bold text-slate-800 mb-1.5 text-sm">
@@ -675,6 +1405,7 @@ export default function CandidatePortal({
               </div>
 
               {/* EXPERIENCE */}
+
               <div>
 
                 <h4 className="font-bold text-slate-800 mb-1.5 text-sm">
@@ -688,6 +1419,7 @@ export default function CandidatePortal({
               </div>
 
               {/* BENEFITS */}
+
               <div>
 
                 <h4 className="font-bold text-slate-800 mb-1.5 text-sm">
@@ -703,6 +1435,7 @@ export default function CandidatePortal({
             </div>
 
             {/* DETAIL FOOTER */}
+
             <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
 
               <button
@@ -718,28 +1451,30 @@ export default function CandidatePortal({
                 onClick={() => openApplyModal(selectedJob)}
                 className="px-5 py-2 bg-[#174EA6] hover:bg-[#0d3c85] text-white rounded-lg text-xs font-semibold shadow-sm transition-colors flex items-center gap-1.5"
               >
-
                 <Upload className="w-3.5 h-3.5" />
-
                 Nộp hồ sơ ứng tuyển
-
               </button>
 
             </div>
 
           </div>
+
         </div>
+
       )}
 
-      {/* ================= APPLY MODAL ================= */}
+      {/* ======================================
+          APPLY MODAL
+      ====================================== */}
 
-      {showApplyModal && selectedJob && (
+      {activeTab === 'jobs' && showApplyModal && selectedJob && (
 
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
 
           <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-2xl relative border border-slate-200">
 
             {/* CLOSE BUTTON */}
+
             <button
               type="button"
               onClick={closeApplyModal}
@@ -750,6 +1485,7 @@ export default function CandidatePortal({
             </button>
 
             {/* MODAL TITLE */}
+
             <div className="mb-5 pr-8">
 
               <span className="text-xs font-bold text-[#174EA6] uppercase tracking-wider">
@@ -771,12 +1507,14 @@ export default function CandidatePortal({
             </div>
 
             {/* APPLY FORM */}
+
             <form
               onSubmit={handleApplySubmit}
               className="space-y-4"
             >
 
               {/* FILE UPLOAD */}
+
               <div>
 
                 <label className="block text-xs font-semibold text-slate-700 mb-2">
@@ -854,6 +1592,7 @@ export default function CandidatePortal({
               </div>
 
               {/* INFORMATION */}
+
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs text-slate-600 leading-relaxed flex gap-2">
 
                 <FileText className="w-4 h-4 shrink-0 text-[#174EA6]" />
@@ -865,6 +1604,7 @@ export default function CandidatePortal({
               </div>
 
               {/* PRIVACY NOTICE */}
+
               <div className="flex gap-2 text-[11px] text-slate-500 leading-relaxed">
 
                 <ShieldCheck className="w-4 h-4 shrink-0 text-emerald-600" />
@@ -876,6 +1616,7 @@ export default function CandidatePortal({
               </div>
 
               {/* ACTION BUTTONS */}
+
               <div className="flex justify-end gap-2 pt-2">
 
                 <button
@@ -914,8 +1655,11 @@ export default function CandidatePortal({
               </div>
 
             </form>
+
           </div>
+
         </div>
+
       )}
 
     </div>
