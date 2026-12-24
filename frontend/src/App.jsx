@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-
+import ChatWidget from './components/chatbot/ChatWidget';
 import CandidatePortal from './components/CandidatePortal';
 import AdminPortal from './components/AdminPortal';
 import ConfigModal from './components/ConfigModal';
@@ -652,7 +652,14 @@ export default function App() {
         />
 
       )}
-
+<ChatWidget
+  user={currentUser}
+  webhookUrl={
+    currentUser.role === 'admin'
+      ? n8nConfig.hrChatUrl
+      : n8nConfig.candidateChatUrl
+  }
+/>
       {/* CONFIGURATION MODAL */}
       {showConfigModal && (
 
