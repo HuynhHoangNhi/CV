@@ -24,6 +24,8 @@ const DEFAULT_N8N_CONFIG = {
   jobManagementUrl: 'https://cv-n8n.duckdns.org/webhook/manage-jobs',
   hrDecisionUrl: 'https://cv-n8n.duckdns.org/webhook/hr-decision',
   getSheetDataUrl: 'https://cv-n8n.duckdns.org/webhook/get-sheet-data'
+  candidateChatUrl: 'https://cv-n8n.duckdns.org/webhook/candidate-chat',
+hrChatUrl: 'https://cv-n8n.duckdns.org/webhook/hr-chat'
 };
 
 // Danh sách email quản trị
