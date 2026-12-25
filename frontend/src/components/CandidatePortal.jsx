@@ -449,7 +449,7 @@ export default function CandidatePortal({
 
     return value.includes('%')
       ? value
-      : `${value}%`;
+      : `${value}`;
   };
 
   const formatDate = (date) => {
