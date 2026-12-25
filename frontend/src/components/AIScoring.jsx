@@ -130,7 +130,7 @@ export default function AIScoring({ matchResults }) {
                       <div className="w-full h-2 bg-slate-100 rounded-full mt-2 overflow-hidden">
                         <div
                           className={`h-full rounded-full ${getScoreColor(score)}`}
-                          style={{ width: `${percentage}%` }}
+                          style={{ width: `${percentage}` }}
                         />
                       </div>
                       <p className="text-[11px] text-slate-500 mt-2">
